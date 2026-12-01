@@ -1,0 +1,80 @@
+name: e2e
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  schedule:
+    - cron: '0 6 * * *' # nightly: catches the target sites changing under us
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  typecheck:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm run typecheck
+
+  test:
+    name: ${{ matrix.project }}
+    needs: typecheck
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        project: [ui-chromium, ui-firefox, api, a11y]
+    # The accessibility ratchet is advisory until a baseline has been recorded.
+    continue-on-error: ${{ matrix.project == 'a11y' }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+
+      - name: Install browser
+        if: matrix.project != 'api'
+        run: npx playwright install --with-deps ${{ matrix.project == 'ui-firefox' && 'firefox' || 'chromium' }}
+
+      - name: Run tests
+        run: npx playwright test --project=${{ matrix.project }}
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: report-${{ matrix.project }}
+          path: |
+            playwright-report/
+            test-results/
+          retention-days: 14
+
+  publish-report:
+    name: Publish HTML report to GitHub Pages
+    needs: test
+    if: always() && github.ref == 'refs/heads/main' && vars.PUBLISH_REPORT == 'true'
+    runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: report-ui-chromium
+          path: report
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: report/playwright-report
+      - id: deploy
+        uses: actions/deploy-pages@v4

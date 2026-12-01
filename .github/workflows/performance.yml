@@ -1,0 +1,38 @@
+name: performance
+
+on:
+  schedule:
+    - cron: '0 5 * * 1' # Mondays
+  workflow_dispatch:
+    inputs:
+      profile:
+        description: Load profile
+        type: choice
+        options: [smoke, load]
+        default: smoke
+
+permissions:
+  contents: read
+
+jobs:
+  k6:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Run k6
+        run: |
+          docker run --rm -u "$(id -u)" -v "$PWD:/work" -w /work \
+            -e PROFILE="${{ inputs.profile || 'smoke' }}" \
+            grafana/k6 run perf/quickpizza.js
+
+      - name: Summary
+        if: always()
+        run: if [ -f perf-summary.md ]; then cat perf-summary.md >> "$GITHUB_STEP_SUMMARY"; fi
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: k6-results
+          path: perf-summary.*
+          if-no-files-found: ignore
